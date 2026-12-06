@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import discord
 from discord import app_commands
-from flask import (Flask, Response, jsonify, redirect, request,
+from flask import (Flask, jsonify, redirect, request,
                    render_template_string, session)
 
 CONFIG = {
@@ -37,9 +37,9 @@ for _k in list(CONFIG.keys()):
 DISCORD_TOKEN = str(CONFIG["DISCORD_TOKEN"] or "")
 GUILD_ID = int(CONFIG["GUILD_ID"] or 0)
 SETUP_USER_ID = int(CONFIG["SETUP_USER_ID"] or 0)
-PANEL_PASSWORD = str(CONFIG["PANEL_PASSWORD"] or "toolvia2024")
-PANEL_SECRET = str(CONFIG["PANEL_SECRET"] or hashlib.sha256(
-    PANEL_PASSWORD.encode()).hexdigest())
+PANEL_PASSWORD = str(CONFIG["PANEL_PASSWORD"] or "toolvia2026")
+PANEL_SECRET = str(CONFIG["PANEL_SECRET"] or
+                   hashlib.sha256(PANEL_PASSWORD.encode()).hexdigest())
 API_HOST = str(CONFIG["API_HOST"])
 API_PORT = int(CONFIG["API_PORT"] or 5081)
 DB_CHANNEL_NAME = str(CONFIG["DB_CHANNEL_NAME"])
@@ -721,7 +721,8 @@ def api_admin_action(username, action):
         if actor not in ("owner", "tester"):
             return _json({"error": "Yetki yok"}, 403)
         target["status"] = "active"
-        target["plan"] = str(data.get("plan") or target.get("plan") or "free")
+        target["plan"] = str(data.get("plan") or
+                             target.get("plan") or "free")
     elif action == "plan":
         if actor != "owner":
             return _json({"error": "Paket değişimi owner yetkisi"}, 403)
@@ -934,10 +935,10 @@ def panel():
     if not _panel_auth():
         return render_template_string(LOGIN_HTML, error=None)
     stats = _panel_stats()
-    return render_template_string(DASHBOARD_HTML, stats=stats,
-                                  users=stats["users"],
-                                  tickets=stats["tickets_recent"],
-                                  now=datetime.now().strftime("%d.%m.%Y %H:%M"))
+    return render_template_string(
+        DASHBOARD_HTML, stats=stats, users=stats["users"],
+        tickets=stats["tickets_recent"],
+        now=datetime.now().strftime("%d.%m.%Y %H:%M"))
 
 
 @flask_app.route("/panel/logout")
@@ -1000,7 +1001,7 @@ tree = app_commands.CommandTree(bot)
 
 
 def requires(*roles):
-    async def predicate(interaction):
+    async def predicate(interaction: discord.Interaction) -> bool:
         if SETUP_USER_ID and interaction.user.id == SETUP_USER_ID:
             return True
         if interaction.guild is None:
@@ -1019,18 +1020,18 @@ def member_line(user):
             f"{pub['used_downloads']}/{pub['download_limit'] or '∞'}")
 
 
-async def reply(interaction, content="", embed=None):
+async def reply(interaction: discord.Interaction, content="", embed=None):
     await interaction.response.send_message(content=content, embed=embed,
                                             ephemeral=True)
 
 
-async def fail(interaction, message):
+async def fail(interaction: discord.Interaction, message):
     embed = discord.Embed(title="İşlem tamamlanamadı", description=message,
                           color=TV_RED)
     await reply(interaction, embed=embed)
 
 
-async def ok(interaction, title, message):
+async def ok(interaction: discord.Interaction, title, message):
     embed = discord.Embed(title=title, description=message, color=TV_GREEN)
     await reply(interaction, embed=embed)
 
@@ -1162,26 +1163,24 @@ async def _setup_server(guild, setup_user_id):
     for name, cat_name, ch_type, fn in channel_specs:
         ch = await _ensure_channel(guild, name, cats[cat_name], ch_type, fn())
         channels[name] = ch
-        if ch.id and ch.name == name and ch not in [
-                discord.utils.get(guild.text_channels, name=n)
-                for n in channels]:
-            pass
 
     if "kurallar" in channels:
         embed = discord.Embed(description=RULES_TEXT, color=TV_BLUE)
         await _post_once(channels["kurallar"], embed=embed)
 
     if "hos-geldin" in channels:
+        kurallar_ch = channels.get("kurallar")
+        panel_ch = channels.get("ticket-panel")
+        desc = ("Sunucumuza katıldığın için teşekkürler!\n"
+                "Kuralları okumayı unutma")
+        if kurallar_ch:
+            desc += f": {kurallar_ch.mention}"
+        desc += "\n"
+        if panel_ch:
+            desc += f"Destek için: {panel_ch.mention}"
         embed = discord.Embed(
             title="🎮 Toolvia'ya Hoş Geldin!",
-            description=("Sunucumuza katıldığın için teşekkürler!\n"
-                         "Kuralları okumayı unutma: <#" +
-                         str(channels.get("kurallar", discord.Object(0)).id) +
-                         ">\n"
-                         "Destek için: <#" +
-                         str(channels.get("ticket-panel",
-                                          discord.Object(0)).id) + ">"),
-            color=TV_BLUE)
+            description=desc, color=TV_BLUE)
         await _post_once(channels["hos-geldin"], embed=embed)
 
     if "ticket-panel" in channels:
@@ -1195,9 +1194,11 @@ async def _setup_server(guild, setup_user_id):
                          "• Kapatınca 5 yıldız üzerinden puanlayabilirsiniz"),
             color=TV_BLUE)
         try:
+            has_any = False
             async for _ in channels["ticket-panel"].history(limit=1):
+                has_any = True
                 break
-            else:
+            if not has_any:
                 await channels["ticket-panel"].send(
                     embed=embed, view=TicketPanelView())
         except discord.HTTPException:
@@ -1208,7 +1209,7 @@ async def _setup_server(guild, setup_user_id):
 
 @tree.command(name="toolvia-setup",
               description="Sunucuyu Toolvia için tamamen hazırlar.")
-async def toolvia_setup(interaction):
+async def toolvia_setup(interaction: discord.Interaction):
     if SETUP_USER_ID and interaction.user.id != SETUP_USER_ID:
         return await fail(interaction,
                           "Bu komutu yalnızca yetkili çalıştırabilir.")
@@ -1221,13 +1222,15 @@ async def toolvia_setup(interaction):
             guild, interaction.user.id)
     except discord.Forbidden:
         return await interaction.followup.send(
-            "❌ İzin yok — botun `Yönetici` yetkisi olmalı.", ephemeral=True)
+            "❌ İzin yok — botun `Yönetici` yetkisi olmalı.",
+            ephemeral=True)
     except discord.HTTPException as exc:
         return await interaction.followup.send(
             f"❌ Kurulum hatası: {exc}", ephemeral=True)
 
     global _db_channel, _log_channel, _transcript_channel
-    global _rating_channel, _audit_channel, _ticket_notes_channel, _member_role
+    global _rating_channel, _audit_channel, _ticket_notes_channel
+    global _member_role
 
     _db_channel = channels.get(DB_CHANNEL_NAME)
     _log_channel = channels.get(LOG_CHANNEL_NAME)
@@ -1235,7 +1238,7 @@ async def toolvia_setup(interaction):
     _rating_channel = channels.get("ticket-ratings")
     _audit_channel = channels.get("audit-log")
     _ticket_notes_channel = channels.get("ticket-notlar")
-    _member_role = roles = discord.utils.get(guild.roles, name=MEMBER_ROLE)
+    _member_role = discord.utils.get(guild.roles, name=MEMBER_ROLE)
 
     _chunk_msgs.clear()
     await load_db()
@@ -1269,7 +1272,8 @@ async def toolvia_setup(interaction):
 @app_commands.describe(kullanici="Kullanıcı adı", paket="Paket")
 @app_commands.choices(paket=PLAN_CHOICES)
 @requires(TESTER_ROLE)
-async def add_user(interaction, kullanici, paket):
+async def add_user(interaction: discord.Interaction, kullanici: str,
+                   paket: app_commands.Choice[str]):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1288,7 +1292,7 @@ async def add_user(interaction, kullanici, paket):
               description="Kullanıcıyı tamamen siler.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def del_user(interaction, kullanici):
+async def del_user(interaction: discord.Interaction, kullanici: str):
     key = _key(kullanici)
     if key not in DB["users"]:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1303,7 +1307,7 @@ async def del_user(interaction, kullanici):
 @tree.command(name="askiya-al", description="Kullanıcıyı geçici durdurur.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(TESTER_ROLE)
-async def suspend_user(interaction, kullanici):
+async def suspend_user(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1317,7 +1321,7 @@ async def suspend_user(interaction, kullanici):
 @tree.command(name="aktiflestir", description="Askıdaki kullanıcıyı açar.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(TESTER_ROLE)
-async def activate_user(interaction, kullanici):
+async def activate_user(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1330,7 +1334,7 @@ async def activate_user(interaction, kullanici):
 @tree.command(name="ban", description="Kullanıcıyı engeller.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def ban_user(interaction, kullanici):
+async def ban_user(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1346,7 +1350,7 @@ async def ban_user(interaction, kullanici):
 @tree.command(name="unban", description="Banı kaldırır.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def unban_user(interaction, kullanici):
+async def unban_user(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1360,7 +1364,8 @@ async def unban_user(interaction, kullanici):
 @app_commands.describe(kullanici="Kullanıcı adı", paket="Yeni paket")
 @app_commands.choices(paket=PLAN_CHOICES)
 @requires(OWNER_ROLE)
-async def set_plan(interaction, kullanici, paket):
+async def set_plan(interaction: discord.Interaction, kullanici: str,
+                   paket: app_commands.Choice[str]):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1376,7 +1381,7 @@ async def set_plan(interaction, kullanici, paket):
 @tree.command(name="sifirla", description="İndirme sayacını sıfırlar.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(TESTER_ROLE)
-async def reset_counter(interaction, kullanici):
+async def reset_counter(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1387,7 +1392,8 @@ async def reset_counter(interaction, kullanici):
     await _send_log_async(f"Sıfırla: `{target['username']}`")
 
 
-async def _sync_discord_role(interaction, target, role_name, add=True):
+async def _sync_discord_role(interaction: discord.Interaction, target,
+                             role_name, add=True):
     guild_role = discord.utils.get(interaction.guild.roles, name=role_name)
     discord_id = target.get("discord_id")
     if not guild_role or not discord_id:
@@ -1412,13 +1418,14 @@ async def _sync_discord_role(interaction, target, role_name, add=True):
               description="Kullanıcıya Veteran rolü verir (Owner).")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def grant_veteran(interaction, kullanici):
+async def grant_veteran(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
     target["role"] = "veteran"
     _schedule_save()
-    synced = await _sync_discord_role(interaction, target, VETERAN_ROLE, True)
+    synced = await _sync_discord_role(interaction, target,
+                                      VETERAN_ROLE, True)
     msg = f"`{target['username']}` → Veteran (sınırsız)"
     if not synced:
         msg += "\n(Discord rolü atanamadı)"
@@ -1431,7 +1438,7 @@ async def grant_veteran(interaction, kullanici):
 @tree.command(name="veteran-al", description="Veteran rolünü kaldırır.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def revoke_veteran(interaction, kullanici):
+async def revoke_veteran(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1450,7 +1457,8 @@ async def revoke_veteran(interaction, kullanici):
     app_commands.Choice(name="Support", value=SUPPORT_ROLE),
 ])
 @requires(OWNER_ROLE)
-async def grant_role(interaction, kullanici, rol):
+async def grant_role(interaction: discord.Interaction, kullanici: str,
+                     rol: app_commands.Choice[str]):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1466,7 +1474,7 @@ async def grant_role(interaction, kullanici, rol):
 @tree.command(name="yetki-al", description="Yetkiyi geri alır.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE)
-async def revoke_role(interaction, kullanici):
+async def revoke_role(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1484,7 +1492,7 @@ async def revoke_role(interaction, kullanici):
 @tree.command(name="kullanici-bilgi", description="Kullanıcı özetini göster.")
 @app_commands.describe(kullanici="Kullanıcı adı")
 @requires(OWNER_ROLE, TESTER_ROLE, SUPPORT_ROLE)
-async def user_info(interaction, kullanici):
+async def user_info(interaction: discord.Interaction, kullanici: str):
     target = find_user(kullanici)
     if target is None:
         return await fail(interaction, "Kullanıcı bulunamadı.")
@@ -1513,7 +1521,7 @@ async def user_info(interaction, kullanici):
 
 @tree.command(name="kullanici-listesi", description="Tüm kullanıcılar.")
 @requires(OWNER_ROLE, TESTER_ROLE, SUPPORT_ROLE)
-async def user_list(interaction):
+async def user_list(interaction: discord.Interaction):
     users = sorted(DB["users"].values(),
                    key=lambda u: u.get("created_at", ""))
     if not users:
@@ -1528,7 +1536,7 @@ async def user_list(interaction):
 
 @tree.command(name="istatistik", description="Sistem özeti.")
 @requires(OWNER_ROLE, TESTER_ROLE, SUPPORT_ROLE)
-async def stats_cmd(interaction):
+async def stats_cmd(interaction: discord.Interaction):
     ts = _ticket_stats()
     c = DB["counters"]
     embed = discord.Embed(title="Toolvia İstatistik", color=TV_BLUE)
@@ -1540,14 +1548,15 @@ async def stats_cmd(interaction):
     embed.add_field(name="Açık ticket", value=str(ts["open"]))
     embed.add_field(name="Ort. SLA", value=_format_sla(ts["sla_seconds"]))
     embed.add_field(name="Ort. puan",
-                    value=f"{ts['avg_rating']} ⭐" if ts["avg_rating"] else "—")
+                    value=(f"{ts['avg_rating']} ⭐"
+                           if ts["avg_rating"] else "—"))
     embed.add_field(name="Toplam ticket",
                     value=str(c.get("tickets_opened", 0)))
     await reply(interaction, embed=embed)
 
 
 @tree.command(name="yardim", description="Bot komutlarını gösterir.")
-async def yardim(interaction):
+async def yardim(interaction: discord.Interaction):
     embed = discord.Embed(
         title="🎫 Toolvia Bot — Komutlar",
         description="Sunucu yönetimi + ticket sistemi.",
@@ -1581,13 +1590,15 @@ class TicketPanelView(discord.ui.View):
 
     @discord.ui.button(label="Ticket Aç", style=discord.ButtonStyle.primary,
                        emoji="🎫", custom_id="toolvia:ticket:open")
-    async def open_btn(self, interaction, button):
+    async def open_btn(self, interaction: discord.Interaction,
+                       button: discord.ui.Button):
         open_count = sum(1 for t in DB.get("tickets", {}).values()
                          if not t.get("closed") and
                          t.get("opener_id") == interaction.user.id)
         if open_count >= TICKET_LIMIT:
             return await interaction.response.send_message(
-                f"❌ Zaten {open_count} açık ticketınız var.", ephemeral=True)
+                f"❌ Zaten {open_count} açık ticketınız var.",
+                ephemeral=True)
         embed = discord.Embed(
             title="Kategori Seçin",
             description="Hangi konuda yardım istiyorsunuz?",
@@ -1613,11 +1624,12 @@ class TicketCategorySelect(discord.ui.View):
             discord.SelectOption(label="Diğer", value="diger",
                                  emoji="📝", description="Diğer"),
         ])
-    async def select_cat(self, interaction, select):
+    async def select_cat(self, interaction: discord.Interaction,
+                         select: discord.ui.Select):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            channel = await _create_ticket(interaction.guild, interaction.user,
-                                           select.values[0])
+            channel = await _create_ticket(
+                interaction.guild, interaction.user, select.values[0])
             await interaction.followup.send(
                 f"✅ Ticket açıldı: {channel.mention}", ephemeral=True)
         except ValueError as exc:
@@ -1632,9 +1644,11 @@ class TicketCloseView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Ticket'ı Kapat", style=discord.ButtonStyle.danger,
+    @discord.ui.button(label="Ticket'ı Kapat",
+                       style=discord.ButtonStyle.danger,
                        emoji="🔒", custom_id="toolvia:ticket:close")
-    async def close_btn(self, interaction, button):
+    async def close_btn(self, interaction: discord.Interaction,
+                        button: discord.ui.Button):
         channel_id = str(interaction.channel_id)
         ticket = DB.get("tickets", {}).get(channel_id)
         if not ticket or ticket.get("closed"):
@@ -1673,7 +1687,8 @@ async def _ensure_ticket_category(guild):
 
 async def _create_ticket(guild, user, category):
     open_count = sum(1 for t in DB.get("tickets", {}).values()
-                     if not t.get("closed") and t.get("opener_id") == user.id)
+                     if not t.get("closed") and
+                     t.get("opener_id") == user.id)
     if open_count >= TICKET_LIMIT:
         raise ValueError(f"Zaten {open_count} açık ticketınız var.")
 
@@ -1704,11 +1719,13 @@ async def _create_ticket(guild, user, category):
     embed = discord.Embed(
         title="🎫 Ticket Açıldı",
         description=(f"Merhaba {user.mention}!\n"
-                     f"**Kategori:** {CATEGORY_LABELS.get(category, category)}\n"
+                     f"**Kategori:** "
+                     f"{CATEGORY_LABELS.get(category, category)}\n"
                      f"**Ortalama yanıt süresi:** {sla_text}\n\n"
                      f"Ekibimiz en kısa sürede ilgilenecek."),
         color=TV_BLUE)
-    embed.set_footer(text=f"Kanal: {channel.id} | /not ile iç not eklenebilir")
+    embed.set_footer(
+        text=f"Kanal: {channel.id} | /not ile iç not eklenebilir")
     try:
         first_msg = await channel.send(content=user.mention, embed=embed,
                                        view=TicketCloseView())
@@ -1763,7 +1780,8 @@ def _ticket_notes_ping(ticket, author, note):
 @tree.command(name="ticket-ekle", description="Ticket'a kişi ekler.")
 @app_commands.describe(kisi="Eklenecek kişi")
 @requires(OWNER_ROLE, SUPPORT_ROLE, TESTER_ROLE)
-async def ticket_add(interaction, kisi: discord.Member):
+async def ticket_add(interaction: discord.Interaction,
+                     kisi: discord.Member):
     tid = str(interaction.channel_id)
     ticket = DB.get("tickets", {}).get(tid)
     if not ticket or ticket.get("closed"):
@@ -1782,7 +1800,8 @@ async def ticket_add(interaction, kisi: discord.Member):
 @tree.command(name="ticket-cikar", description="Ticket'tan kişi çıkarır.")
 @app_commands.describe(kisi="Çıkarılacak kişi")
 @requires(OWNER_ROLE, SUPPORT_ROLE, TESTER_ROLE)
-async def ticket_remove(interaction, kisi: discord.Member):
+async def ticket_remove(interaction: discord.Interaction,
+                        kisi: discord.Member):
     tid = str(interaction.channel_id)
     ticket = DB.get("tickets", {}).get(tid)
     if not ticket or ticket.get("closed"):
@@ -1794,10 +1813,11 @@ async def ticket_remove(interaction, kisi: discord.Member):
     await reply(interaction, f"✅ {kisi.mention} ticket'tan çıkarıldı.")
 
 
-@tree.command(name="not", description="Ticket'a iç not ekler (sadece ekip).")
+@tree.command(name="not",
+              description="Ticket'a iç not ekler (sadece ekip).")
 @app_commands.describe(metin="Not içeriği")
 @requires(OWNER_ROLE, SUPPORT_ROLE, TESTER_ROLE)
-async def ticket_note(interaction, metin: str):
+async def ticket_note(interaction: discord.Interaction, metin: str):
     tid = str(interaction.channel_id)
     ticket = DB.get("tickets", {}).get(tid)
     if not ticket or ticket.get("closed"):
@@ -1813,9 +1833,10 @@ async def ticket_note(interaction, metin: str):
     _ticket_notes_ping(ticket, interaction.user, metin)
 
 
-@tree.command(name="notlar", description="Ticket'ın iç notlarını gösterir.")
+@tree.command(name="notlar",
+              description="Ticket'ın iç notlarını gösterir.")
 @requires(OWNER_ROLE, SUPPORT_ROLE, TESTER_ROLE)
-async def ticket_notes(interaction):
+async def ticket_notes(interaction: discord.Interaction):
     tid = str(interaction.channel_id)
     ticket = DB.get("tickets", {}).get(tid)
     if not ticket or ticket.get("closed"):
@@ -1856,8 +1877,7 @@ async def _close_ticket(channel, reason, closer=None):
         if _transcript_channel and transcript_bytes:
             fname = f"transcript-{channel.name}.html"
             await _transcript_channel.send(
-                content=f"📄 Ticket kapandı: `{channel.name}` "
-                        f"({reason})",
+                content=f"📄 Ticket kapandı: `{channel.name}` ({reason})",
                 file=discord.File(io.BytesIO(transcript_bytes), fname))
     except Exception as exc:
         log.warning("transcript: %s", exc)
@@ -1871,15 +1891,15 @@ async def _close_ticket(channel, reason, closer=None):
             if opener:
                 embed = discord.Embed(
                     title="🎫 Ticket'ınız Kapatıldı",
-                    description=(f"**Kategori:** "
-                                 f"{CATEGORY_LABELS.get(ticket.get('category'), '?')}\n"
-                                 f"**Kapanış:** {reason}\n\n"
-                                 f"Deneyiminizi 1-5 yıldız ile "
-                                 f"değerlendirir misiniz?"),
+                    description=(
+                        f"**Kategori:** "
+                        f"{CATEGORY_LABELS.get(ticket.get('category'), '?')}\n"
+                        f"**Kapanış:** {reason}\n\n"
+                        f"Deneyiminizi 1-5 yıldız ile "
+                        f"değerlendirir misiniz?"),
                     color=TV_BLUE)
                 await opener.send(
-                    embed=embed,
-                    view=_build_rating_view(channel.id))
+                    embed=embed, view=_build_rating_view(channel.id))
         except discord.HTTPException:
             pass
 
@@ -1996,12 +2016,12 @@ async def _handle_rating(interaction, channel_id, score):
         try:
             embed = discord.Embed(
                 title="⭐ Ticket Puanlaması",
-                description=f"**Ticket:** `{ticket.get('channel_name')}`\n"
-                            f"**Kategori:** "
-                            f"{CATEGORY_LABELS.get(ticket.get('category'), '?')}\n"
-                            f"**Puan:** {stars} ({score}/5)\n"
-                            f"**Değerlendiren:** "
-                            f"{ticket.get('opener_name')}",
+                description=(
+                    f"**Ticket:** `{ticket.get('channel_name')}`\n"
+                    f"**Kategori:** "
+                    f"{CATEGORY_LABELS.get(ticket.get('category'), '?')}\n"
+                    f"**Puan:** {stars} ({score}/5)\n"
+                    f"**Değerlendiren:** {ticket.get('opener_name')}"),
                 color=TV_GREEN)
             ts = _ticket_stats()
             if ts["avg_rating"]:
@@ -2015,7 +2035,7 @@ async def _handle_rating(interaction, channel_id, score):
 
 @tree.command(name="ticket-panel", description="Ticket panelini gönderir.")
 @requires(OWNER_ROLE, SUPPORT_ROLE)
-async def ticket_panel(interaction):
+async def ticket_panel(interaction: discord.Interaction):
     embed = discord.Embed(
         title="🎫 Toolvia Destek Sistemi",
         description=("Aşağıdaki butona tıklayarak ticket açabilirsiniz.\n\n"
@@ -2112,16 +2132,15 @@ async def on_ready():
 
 
 @bot.event
-async def on_member_join(member):
+async def on_member_join(member: discord.Member):
     if member.bot:
         return
     role = discord.utils.get(member.guild.roles, name=MEMBER_ROLE)
-    if role is None:
-        return
-    try:
-        await member.add_roles(role, reason="Toolvia otomatik")
-    except discord.HTTPException:
-        return
+    if role is not None:
+        try:
+            await member.add_roles(role, reason="Toolvia otomatik")
+        except discord.HTTPException:
+            pass
     channel = discord.utils.get(member.guild.text_channels,
                                 name="hos-geldin")
     if channel is None:
@@ -2153,8 +2172,10 @@ async def on_message(message):
     if SETUP_USER_ID and message.author.id == SETUP_USER_ID:
         is_staff = True
     else:
-        names = {r.name.lower() for r in getattr(message.author, "roles", [])}
-        is_staff = bool(names & {OWNER_ROLE.lower(), SUPPORT_ROLE.lower(),
+        names = {r.name.lower()
+                 for r in getattr(message.author, "roles", [])}
+        is_staff = bool(names & {OWNER_ROLE.lower(),
+                                 SUPPORT_ROLE.lower(),
                                  TESTER_ROLE.lower()})
     if is_staff and not ticket.get("first_response_at"):
         ticket["first_response_at"] = _now()
@@ -2165,7 +2186,7 @@ async def on_message(message):
 
 
 @bot.event
-async def on_interaction(interaction):
+async def on_interaction(interaction: discord.Interaction):
     if interaction.type != discord.InteractionType.component:
         return
     custom_id = (interaction.data or {}).get("custom_id", "")
@@ -2188,11 +2209,13 @@ async def on_interaction(interaction):
 
 
 @tree.error
-async def on_error(interaction, error):
+async def on_error(interaction: discord.Interaction,
+                   error: app_commands.AppCommandError):
     log.warning("komut: %s", error)
     try:
         if not interaction.response.is_done():
-            await fail(interaction, "Yetkiniz yok veya komut çalıştırılamadı.")
+            await fail(interaction,
+                       "Yetkiniz yok veya komut çalıştırılamadı.")
     except discord.HTTPException:
         pass
 
