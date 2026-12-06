@@ -19,7 +19,6 @@ from flask import (Flask, jsonify, redirect, request,
                    render_template_string, session)
 
 CONFIG = {
-    "DISCORD_TOKEN": "MTU3OTIyMjA1MjkwNzUyNDIwOA.G0sUbe.RQRFXbEqfnnPlQilpof64caVVF9MmMao0FgbfI",
     "GUILD_ID": 1579222228464312502,
     "SETUP_USER_ID": 1500870707964412039,
     "PANEL_PASSWORD": "toolvia2026",
