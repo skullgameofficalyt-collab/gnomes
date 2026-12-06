@@ -2099,6 +2099,14 @@ async def on_ready():
     _main_loop = asyncio.get_running_loop()
     guild = None
     if GUILD_ID:
+      try:
+          synced = await tree.sync(guild=discord.Object(id=GUILD_ID))
+          log.info("SYNC OK: %d komut -> guild %s", len(synced), GUILD_ID)
+          for cmd in synced:
+              log.info("  /%s", cmd.name)
+      except discord.HTTPException as exc:
+          log.error("SYNC FAIL: %s", exc)
+    if GUILD_ID:
         guild = bot.get_guild(GUILD_ID)
     if guild is None:
         for g in bot.guilds:
